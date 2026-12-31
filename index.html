@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CSV Lens — Local data quality inspector</title>
+<style>
+:root{color-scheme:light;--ink:#183432;--paper:#f3f6f3;--accent:#176c62;--line:#dce6df}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:1100px;margin:auto;padding:40px 24px}.eyebrow{font-size:.76rem;text-transform:uppercase;letter-spacing:.14em;color:var(--accent);font-weight:800}h1{font-size:clamp(2.4rem,7vw,4rem);letter-spacing:-.06em;line-height:1.05;margin:12px 0}h2{font-size:1.2rem;margin-top:0}.intro{max-width:620px;color:#4c625c;margin-bottom:28px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.panel{background:white;border:1px solid var(--line);border-radius:16px;padding:22px;margin-bottom:16px;min-width:0}.actions,.headerline{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.headerline{justify-content:space-between}button,input{font:inherit;max-width:100%}button{padding:9px 14px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);cursor:pointer;font-weight:650}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #64b9ad;outline-offset:3px}label{font-weight:600}textarea{display:block;width:100%;min-height:180px;resize:vertical;font:14px/1.6 ui-monospace,monospace;background:#f9fbfa;border:1px solid var(--line);border-radius:10px;padding:12px;margin:14px 0;color:var(--ink)}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.metric{border-radius:12px;padding:14px;background:#e9f4ef;min-width:0}.metric strong{display:block;font-size:1.8rem;line-height:1.2}.metric span,.small{font-size:.85rem;color:#4c625c}.table-wrap{overflow:auto;max-height:360px}table{border-collapse:collapse;width:100%;text-align:left;font-size:.9rem}td,th{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;max-width:240px}th{background:#f3f8f5;position:sticky;top:0}td.missing{color:#915100;background:#fff7e8}#status{min-height:1.65em;font-weight:600;color:var(--accent)}#status.error{color:#a12e25}footer{font-size:.82rem;color:#4c625c;margin-top:20px}@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}main{padding:24px 14px}.panel{padding:16px}}@media(prefers-reduced-motion:no-preference){button{transition:box-shadow .15s}button:hover{box-shadow:0 3px 8px #18343220}}
+</style>
+</head>
+<body><main>
+<span class="eyebrow">Data tools / 01 • Local only</span><h1>CSV Lens.</h1><p class="intro">See what's inside a spreadsheet before trusting it. Inspect structure, missing values and duplicates. No uploads to servers, no accounts.</p>
+<div class="grid">
+<section class="panel"><h2>01 / Source</h2>
+<label for="file">Choose a CSV file</label><input type="file" id="file" accept=".csv,text/csv,text/plain" aria-describedby="limit">
+<p id="limit" class="small">UTF-8 CSV • Up to 5 MiB</p>
+<label for="source">Or paste comma-separated values</label><textarea id="source" spellcheck="false" placeholder="name,department,score"></textarea>
+<div class="actions"><button id="run" class="primary">Analyze</button><button id="sample">Try sample</button><button id="clear">Clear</button></div>
+<p><label><input type="checkbox" id="headers" checked> First row contains headers</label></p><p id="status" role="status" aria-live="polite">Ready to inspect.</p></section>
+<section class="panel"><h2>02 / Quality snapshot</h2><div id="metrics" class="metrics" aria-live="polite"></div><p class="small">Missing means empty or whitespace-only. Extra or short rows are counted against the first record. Duplicate rows are exact matches.</p><p id="notes" class="small"></p></section>
+</div>
+<section class="panel"><div class="headerline"><h2>03 / Column profile</h2><span class="small">Missing values per column</span></div><div class="table-wrap" tabindex="0" aria-label="Column statistics"><table><thead><tr><th scope="col">Column</th><th scope="col">Missing</th><th scope="col">Distinct (non-empty)</th></tr></thead><tbody id="columns"></tbody></table></div></section>
+<section class="panel"><div class="headerline"><h2>04 / Data preview</h2><span id="previewCount" class="small">First 50 records, 50 columns max.</span></div><div class="table-wrap" tabindex="0" aria-label="Data preview"><table><thead id="previewHead"></thead><tbody id="preview"></tbody></table></div></section>
+<footer>CSV Lens · An offline, read-only inspector. Nothing is sent or saved.</footer></main>
+<script>
+'use strict';
+const LIMIT=5*1024*1024, MAX_FIELDS=500000;
+function parseCSV(input){
+  if(input.length>LIMIT)throw new Error('Source exceeds the 5 MiB limit.');
+  const s=input.replace(/^\uFEFF/,'');if(!s)return [];
+  const records=[];let row=[],field='',state='start',count=0;
+  const pushField=()=>{if(++count>MAX_FIELDS)throw new Error('Too many fields (500,000 maximum).');row.push(field);field='';state='start';};
+  const pushRow=()=>{pushField();records.push(row);row=[];};
+  for(let i=0;i<s.length;i++){
+    const ch=s[i];
+    if(state==='quoted'){
+      if(ch==='"'){if(s[i+1]==='"'){field+='"';i++;}else state='after';}
+      else field+=ch;
+      continue;
+    }
+    if(ch===','){pushField();continue;}
+    if(ch==='\r'||ch==='\n'){if(ch==='\r'&&s[i+1]==='\n')i++;pushRow();continue;}
+    if(state==='after')throw new Error('Unexpected character after closing quote in record '+(records.length+1)+'.');
+    if(ch==='"'){if(state!=='start')throw new Error('Unexpected quote in record '+(records.length+1)+'.');state='quoted';}
+    else {field+=ch;state='plain';}
+  }
+  if(state==='quoted')throw new Error('Unclosed quoted field in record '+(records.length+1)+'.');
+  if(row.length||field.length||state!=='start')pushRow();
+  return records;
+}
+function analyzeCSV(records,hasHeaders=true){
+  if(!records.length)throw new Error('No CSV records found.');
+  const width=records[0].length;
+  const headers=hasHeaders?records[0].slice():Array.from({length:width},(_,i)=>'Column '+(i+1));
+  const rows=hasHeaders?records.slice(1):records;
+  if(width*rows.length>MAX_FIELDS)throw new Error('Expanded grid exceeds 500,000 cells; reduce the file size.');
+  const missing=v=>v===undefined||v.trim()==='';
+  const stats=headers.map((name,i)=>({name:name.trim()||'Column '+(i+1)+' (unnamed)',missing:0,values:new Set()}));
+  const signatures=new Set(),names=new Set();let missingCells=0,duplicates=0,ragged=0,duplicateHeaders=0,blankHeaders=0;
+  if(hasHeaders)for(const name of headers){const key=name.trim().toLowerCase();if(!key)blankHeaders++;if(names.has(key))duplicateHeaders++;names.add(key);}
+  for(const row of rows){
+    if(row.length!==width)ragged++;
+    const key=JSON.stringify(row);if(signatures.has(key))duplicates++;signatures.add(key);
+    for(let i=0;i<width;i++){const v=row[i];if(missing(v)){stats[i].missing++;missingCells++;}else stats[i].values.add(v);}
+  }
+  return {headers,rows,width,missingCells,duplicates,ragged,duplicateHeaders,blankHeaders,stats:stats.map(({name,missing,values})=>({name,missing,distinct:values.size}))};
+}
+const sample='name,department,score,notes\nAsha,Design,92,"Likes clean, simple layouts"\nRavi,Tech,,"Needs follow-up"\nRavi,Tech,,"Needs follow-up"\nMeera,Research,88,"Two lines\nof notes"\nDevi,Tech,91';
+if(typeof module!=='undefined')module.exports={parseCSV,analyzeCSV,sample};
+if(typeof document!=='undefined'){
+  const byId=id=>document.getElementById(id),source=byId('source'),status=byId('status');
+  const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=String(text);if(cls)el.className=cls;return el;};
+  function setStatus(msg,error=false){status.textContent=msg;status.classList.toggle('error',error);}
+  function clearResults(){for(const id of ['metrics','columns','previewHead','preview','notes'])byId(id).replaceChildren();byId('previewCount').textContent='First 50 records, 50 columns max.';}
+  function analyze(){
+    clearResults();
+    try{
+      if(new TextEncoder().encode(source.value).length>LIMIT)throw new Error('Source exceeds the 5 MiB limit.');
+      const a=analyzeCSV(parseCSV(source.value),byId('headers').checked);
+      for(const [label,val] of [['Data rows',a.rows.length],['Columns',a.width],['Missing cells',a.missingCells],['Duplicate rows',a.duplicates],['Uneven rows',a.ragged],['Duplicate headers',a.duplicateHeaders]]){
+        const box=node('div',undefined,'metric');box.append(node('strong',val),node('span',label));byId('metrics').append(box);
+      }
+      byId('notes').textContent=a.blankHeaders+' blank header(s). '+(a.width>50?'Only the first 50 columns are displayed; counts cover all expected columns.':'Counts cover all expected columns.');
+      for(const col of a.stats.slice(0,50)){const tr=node('tr');tr.append(node('td',col.name),node('td',col.missing),node('td',col.distinct));byId('columns').append(tr);}
+      const heading=node('tr');for(const col of a.stats.slice(0,50)){const th=node('th',col.name);th.scope='col';heading.append(th);}byId('previewHead').append(heading);
+      for(const row of a.rows.slice(0,50)){
+        const tr=node('tr');for(let i=0;i<Math.min(a.width,50);i++){const val=row[i];const isMissing=val===undefined||val.trim()==='';tr.append(node('td',isMissing?'—':val,isMissing?'missing':''));}byId('preview').append(tr);
+      }
+      byId('previewCount').textContent='Showing '+Math.min(a.rows.length,50)+' of '+a.rows.length+' data rows; '+Math.min(a.width,50)+' of '+a.width+' columns.';
+      setStatus('Analysis complete. No data was transmitted.');
+    }catch(err){setStatus(err.message,true);}
+  }
+  byId('run').addEventListener('click',analyze);byId('sample').addEventListener('click',()=>{readId++;byId('file').value='';source.value=sample;byId('headers').checked=true;analyze();});
+  byId('clear').addEventListener('click',()=>{readId++;source.value='';byId('file').value='';clearResults();setStatus('Ready to inspect.');});
+  byId('headers').addEventListener('change',()=>{if(source.value)analyze();});
+  let readId=0;
+  source.addEventListener('input',()=>{readId++;byId('file').value='';});
+  byId('file').addEventListener('change',async e=>{const id=++readId,f=e.target.files[0];if(!f)return;try{if(f.size>LIMIT)throw new Error('File exceeds the 5 MiB limit.');const content=await f.text();if(id!==readId)return;source.value=content;analyze();}catch(err){if(id===readId){clearResults();setStatus(err.message,true);}}});
+}
+</script></body></html>

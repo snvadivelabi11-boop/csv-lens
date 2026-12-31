@@ -1,0 +1,15 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const script=fs.readFileSync(__dirname+'/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+const context={module:{exports:{}}};vm.runInNewContext(script,context);
+const {parseCSV,analyzeCSV,sample}=context.module.exports;
+const plain=value=>JSON.parse(JSON.stringify(value));
+test('quoted commas, escaped quotes, multiline fields, BOM and CRLF',()=>assert.deepEqual(plain(parseCSV('\uFEFFa,b\r\n"x,y","A ""quote"""\r\n"line\nnext",2\r\n')),[['a','b'],['x,y','A "quote"'],['line\nnext','2']]));
+test('retains trailing empty cells, quoted empties and empty records',()=>assert.deepEqual(plain(parseCSV('a,b,\n"",\n\n')),[['a','b',''],['',''],['']]));
+test('rejects malformed quote sequences',()=>{for(const input of ['"oops','a"b','"a"b'])assert.throws(()=>parseCSV(input));});
+test('sample reports missing cells, duplicate and uneven rows',()=>{const a=analyzeCSV(parseCSV(sample));assert.equal(a.rows.length,5);assert.equal(a.width,4);assert.equal(a.missingCells,3);assert.equal(a.duplicates,1);assert.equal(a.ragged,1);});
+test('duplicate / blank headers and whitespace missing values',()=>{const a=analyzeCSV(parseCSV('Name, name ,\n ,x,y\n'));assert.equal(a.duplicateHeaders,1);assert.equal(a.blankHeaders,1);assert.equal(a.missingCells,1);assert.equal(a.stats[0].distinct,0);});
+test('headerless and uneven wide rows',()=>{const a=analyzeCSV(parseCSV('a,b\na,b,c\na,b'),false);assert.equal(a.rows.length,3);assert.equal(a.ragged,1);assert.equal(a.duplicates,1);assert.equal(a.stats[1].distinct,1);});
+test('literal markup remains data',()=>assert.equal(parseCSV('<img src=x onerror=alert(1)>')[0][0],'<img src=x onerror=alert(1)>'));
+test('empty input and safety limits',()=>{assert.throws(()=>analyzeCSV(parseCSV('')));assert.throws(()=>parseCSV('x'.repeat(5*1024*1024+1)));assert.throws(()=>parseCSV(','.repeat(500000)));});
